@@ -1,0 +1,21 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "AGY Thinking Translator · 思考过程翻译",
+  "description": "Manages the local translation bridge, CDP runtime window attachment, and settings for AGY Thinking Translator.",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "AGY Thinking Translator",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "AGY Thinking Translator"
+      }
+    ]
+  }
+}

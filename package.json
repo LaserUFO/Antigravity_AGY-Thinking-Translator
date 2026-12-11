@@ -1,0 +1,20 @@
+{
+  "name": "agy-thinking-translator",
+  "version": "1.0.0",
+  "description": "Native Antigravity Plugin + Sidecar evolution of buaazp/antigravity-thinking-translator (runtime CDP injection, zero host-file patching).",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LaserUFO/Antigravity_AGY-Thinking-Translator.git"
+  },
+  "author": "LaserUFO (adapted from buaazp/antigravity-thinking-translator)",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.4.0"
+  },
+  "scripts": {
+    "start": "node sidecars/translator/main.mjs",
+    "install:local": "node scripts/install-local.mjs",
+    "pack:release": "node scripts/pack-release.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

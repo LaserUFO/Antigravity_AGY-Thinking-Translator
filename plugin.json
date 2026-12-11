@@ -1,0 +1,29 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-thinking-translator",
+  "displayName": "AGY Thinking Translator · 思考过程翻译",
+  "description": "Auto-translate model thinking blocks, step titles, and conversation titles in Google Antigravity using built-in models via agy CLI, running as a native Sidecar plugin without patching host files.",
+  "version": "1.0.0",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "LaserUFO (adapted from buaazp/antigravity-thinking-translator)",
+    "url": "https://github.com/LaserUFO/Antigravity_AGY-Thinking-Translator"
+  },
+  "homepage": "https://github.com/LaserUFO/Antigravity_AGY-Thinking-Translator",
+  "repository": "https://github.com/LaserUFO/Antigravity_AGY-Thinking-Translator",
+  "license": "MIT",
+  "keywords": [
+    "thinking",
+    "translator",
+    "translation",
+    "bilingual",
+    "sidecar",
+    "agy",
+    "chinese"
+  ],
+  "suggestedPrompts": [
+    "Open Thinking Translator status panel",
+    "Check Thinking Translator runtime attachment and agy CLI status",
+    "Manage Thinking Translator plugin settings"
+  ]
+}

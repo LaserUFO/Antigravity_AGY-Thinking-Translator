@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AGY Thinking Translator · 思考过程翻译</title>
+  <script src="/preload.js"></script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: var(--vscode-sideBar-background, #f6f8f7);
+      --card: var(--vscode-editorWidget-background, #ffffff);
+      --border: var(--vscode-widget-border, rgba(128, 140, 136, 0.24));
+      --fg: var(--vscode-foreground, #1e2926);
+      --muted: var(--vscode-descriptionForeground, #60706b);
+      --accent: #4d948d;
+      --accent-soft: rgba(77, 148, 141, 0.14);
+      --ok: #2e8b57;
+      --warn: #c77d24;
+      --err: #c94a4a;
+      --radius: 10px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--vscode-sideBar-background, #181c1b);
+        --card: var(--vscode-editorWidget-background, #212725);
+        --border: var(--vscode-widget-border, rgba(160, 178, 172, 0.18));
+        --fg: var(--vscode-foreground, #e4ece9);
+        --muted: var(--vscode-descriptionForeground, #97a8a2);
+        --accent: #6ab0a8;
+        --accent-soft: rgba(106, 176, 168, 0.16);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--vscode-font-family, system-ui, -apple-system, "Segoe UI", sans-serif);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .stack { display: flex; flex-direction: column; gap: 12px; max-width: 560px; margin: 0 auto; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .title { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .pill.ok { background: rgba(46, 139, 87, 0.14); color: var(--ok); }
+    .pill.warn { background: rgba(199, 125, 36, 0.15); color: var(--warn); }
+    .pill.err { background: rgba(201, 74, 74, 0.15); color: var(--err); }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+    .stat {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .stat-label { font-size: 11px; color: var(--muted); }
+    .stat-val { font-size: 13px; font-weight: 600; margin-top: 2px; word-break: break-all; }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .row:last-child { border-bottom: none; padding-bottom: 0; }
+    .row:first-child { padding-top: 0; }
+    .muted { color: var(--muted); font-size: 12px; }
+    select, input[type="text"] {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 12px;
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      color: var(--fg);
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+    .swatch {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 12px;
+    }
+    .swatch.active { border-color: var(--accent); background: var(--accent-soft); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .notice {
+      font-size: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--accent-soft);
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="stack">
+    <div class="card">
+      <div class="header">
+        <div class="title">AGY Thinking Translator · 思考过程翻译</div>
+        <span id="status-pill" class="pill">加载中...</span>
+      </div>
+      <div class="muted" style="margin-top:4px;">原生 Sidecar + CDP 运行时挂载（零宿主文件修改）</div>
+      <div class="grid">
+        <div class="stat">
+          <div class="stat-label">CDP 调试挂载</div>
+          <div id="stat-cdp" class="stat-val">-</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">agy CLI 后端</div>
+          <div id="stat-agy" class="stat-val">-</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">本地桥接端口</div>
+          <div id="stat-bridge" class="stat-val">-</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">译文缓存条目</div>
+          <div id="stat-cache" class="stat-val">-</div>
+        </div>
+      </div>
+      <div id="hint-box" class="notice" style="display:none;"></div>
+      <div class="btn-row">
+        <button id="btn-reattach" class="primary">重新挂载窗口</button>
+        <button id="btn-detach">暂时卸载页面 UI</button>
+        <button id="btn-clear-cache">清空翻译缓存</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <div>
+          <div>自动翻译思考过程</div>
+          <div class="muted">关闭后对话恢复原版样式，仅悬停标题时显示手动翻译按钮</div>
+        </div>
+        <input id="opt-enabled" type="checkbox" />
+      </div>
+      <div class="row">
+        <div>
+          <div>预译未展开的折叠思考</div>
+          <div class="muted">默认关闭以节省 Token，展开时自动按需翻译</div>
+        </div>
+        <input id="opt-pretranslate" type="checkbox" />
+      </div>
+      <div class="row">
+        <div>
+          <div>自动翻译对话标题</div>
+          <div class="muted">自动将英文会话标题翻译为目标语言</div>
+        </div>
+        <input id="opt-conv-title" type="checkbox" />
+      </div>
+      <div class="row">
+        <div style="flex:1;">
+          <div style="margin-bottom:4px;">显示方式</div>
+          <select id="opt-display-mode">
+            <option value="bilingual">显示原文和译文</option>
+            <option value="translation_only">只显示译文</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <div style="flex:1;">
+          <div style="margin-bottom:4px;">多段翻译策略</div>
+          <select id="opt-translation-mode">
+            <option value="sequential_batch">顺序整批（默认 · 从上到下整批提交，上下文更连贯）</option>
+            <option value="viewport_priority">视口优先（原版 · 优先翻屏幕内/流式倒序）</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <div style="flex:1;">
+          <div style="margin-bottom:4px;">目标语言</div>
+          <select id="opt-lang"></select>
+          <input id="opt-custom-lang" type="text" placeholder="输入自定义语言名称..." style="margin-top:6px;display:none;" />
+        </div>
+      </div>
+      <div class="row">
+        <div style="flex:1;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <span>翻译模型</span>
+            <button id="btn-refresh-models" style="padding:2px 8px;font-size:11px;">↻ 刷新模型</button>
+          </div>
+          <select id="opt-model"></select>
+        </div>
+      </div>
+      <div class="row">
+        <div style="flex:1;">
+          <div>主题配色</div>
+          <div id="theme-swatches" class="swatches"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const api = (url, opts = {}) => window.sidecar.fetch(url, opts).then((r) => r.json());
+    let currentState = null;
+
+    function render(state) {
+      currentState = state;
+      const cdp = state.cdp || {};
+      const pill = $('status-pill');
+      if (cdp.state === 'attached') {
+        pill.className = 'pill ok';
+        pill.textContent = `已挂载 · ${cdp.attachedCount} 个窗口`;
+      } else if (cdp.state === 'paused') {
+        pill.className = 'pill warn';
+        pill.textContent = '已暂停挂载';
+      } else if (cdp.state === 'no-cdp') {
+        pill.className = 'pill warn';
+        pill.textContent = '未检测到调试端口';
+      } else {
+        pill.className = 'pill';
+        pill.textContent = `等待窗口 (${cdp.state || 'waiting'})`;
+      }
+
+      $('stat-cdp').textContent = cdp.cdpPort ? `端口 ${cdp.cdpPort} (${cdp.attachedCount || 0} 活跃)` : '未开启 DevToolsActivePort';
+      $('stat-agy').textContent = state.agy?.ok ? state.agy.agyPath : '未检测到 agy';
+      $('stat-bridge').textContent = state.bridgePort ? `127.0.0.1:${state.bridgePort}` : '-';
+      $('stat-cache').textContent = `${state.cacheStats?.count ?? 0} / ${state.cacheStats?.maxEntries ?? 2000}`;
+
+      const hint = $('hint-box');
+      if (!state.agy?.ok) {
+        hint.style.display = 'block';
+        hint.textContent = state.agy?.error || '未找到 agy CLI，请先安装并完成登录。';
+      } else if (cdp.state === 'no-cdp') {
+        hint.style.display = 'block';
+        hint.textContent = '未读取到 DevToolsActivePort，请确认 Antigravity 已启用本地调试端口后重启客户端。';
+      } else if (cdp.lastError) {
+        hint.style.display = 'block';
+        hint.textContent = `CDP 提示: ${cdp.lastError}`;
+      } else {
+        hint.style.display = 'none';
+      }
+
+      const s = state.settings || {};
+      $('opt-enabled').checked = Boolean(s.enabled);
+      $('opt-pretranslate').checked = Boolean(s.pretranslateCollapsed);
+      $('opt-conv-title').checked = Boolean(s.autoTranslateConversationTitle);
+      $('opt-display-mode').value = s.displayMode || 'bilingual';
+      $('opt-translation-mode').value = s.translationMode || 'sequential_batch';
+
+      const langSelect = $('opt-lang');
+      langSelect.innerHTML = '';
+      for (const item of state.supportedLanguages || []) {
+        const opt = document.createElement('option');
+        opt.value = item.value;
+        opt.textContent = item.label;
+        langSelect.appendChild(opt);
+      }
+      langSelect.value = s.targetLang || '简体中文';
+      const customLang = $('opt-custom-lang');
+      customLang.style.display = langSelect.value === '__custom__' ? 'block' : 'none';
+      customLang.value = s.customTargetLang || '';
+
+      const modelSelect = $('opt-model');
+      modelSelect.innerHTML = '';
+      for (const m of state.models || []) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.label || m.id;
+        modelSelect.appendChild(opt);
+      }
+      if (s.model) modelSelect.value = s.model;
+
+      const swatches = $('theme-swatches');
+      swatches.innerHTML = '';
+      for (const theme of state.colorThemes || []) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `swatch ${s.colorTheme === theme.id ? 'active' : ''}`;
+        btn.title = theme.title;
+        btn.innerHTML = `<span class="dot" style="background:${theme.swatch}"></span><span>${theme.label}</span>`;
+        btn.onclick = () => savePatch({ colorTheme: theme.id });
+        swatches.appendChild(btn);
+      }
+    }
+
+    async function refresh() {
+      const state = await api('/api/state');
+      if (state?.ok) render(state);
+    }
+
+    async function savePatch(patch) {
+      const state = await api('/api/settings', { method: 'POST', body: JSON.stringify(patch) });
+      if (state?.ok) render(state);
+    }
+
+    $('opt-enabled').onchange = (e) => savePatch({ enabled: e.target.checked });
+    $('opt-pretranslate').onchange = (e) => savePatch({ pretranslateCollapsed: e.target.checked });
+    $('opt-conv-title').onchange = (e) => savePatch({ autoTranslateConversationTitle: e.target.checked });
+    $('opt-display-mode').onchange = (e) => savePatch({ displayMode: e.target.value });
+    $('opt-translation-mode').onchange = (e) => savePatch({ translationMode: e.target.value });
+    $('opt-lang').onchange = (e) => {
+      $('opt-custom-lang').style.display = e.target.value === '__custom__' ? 'block' : 'none';
+      savePatch({ targetLang: e.target.value });
+    };
+    $('opt-custom-lang').onchange = (e) => savePatch({ targetLang: '__custom__', customTargetLang: e.target.value.trim() });
+    $('opt-model').onchange = (e) => savePatch({ model: e.target.value });
+    $('btn-refresh-models').onclick = async () => {
+      const btn = $('btn-refresh-models');
+      btn.disabled = true;
+      try { render(await api('/api/models/refresh', { method: 'POST', body: '{}' })); }
+      finally { btn.disabled = false; }
+    };
+    $('btn-reattach').onclick = async () => render(await api('/api/reattach', { method: 'POST', body: '{}' }));
+    $('btn-detach').onclick = async () => render(await api('/api/detach', { method: 'POST', body: '{}' }));
+    $('btn-clear-cache').onclick = async () => render(await api('/api/cache/clear', { method: 'POST', body: '{}' }));
+
+    void refresh();
+    setInterval(() => { if (!document.hidden) void refresh(); }, 4000);
+  </script>
+</body>
+</html>
