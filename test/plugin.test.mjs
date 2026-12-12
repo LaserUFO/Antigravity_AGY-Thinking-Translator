@@ -11,6 +11,7 @@ import {
   buildInjectionBundle,
   checkPluginActiveOnDisk,
   CdpRuntimeManager,
+  isValidRendererPage,
 } from '../lib/cdp-injector.mjs';
 import { createLiveBridgeServer } from '../lib/live-bridge.mjs';
 import { createPanelServer } from '../lib/panel-server.mjs';
@@ -37,13 +38,13 @@ const ALLOWED_PLUGIN_FIELDS = new Set([
   'disabled',
 ]);
 
-test('plugin.json, package.json, tt-core PLUGIN_VERSION, and sidecar.json stay in sync at 1.0.0', () => {
+test('plugin.json, package.json, tt-core PLUGIN_VERSION, and sidecar.json stay in sync', () => {
   const { PLUGIN_VERSION } = require('../lib/tt-core.js');
   const pkg = JSON.parse(readFileSync(join(PROJECT_ROOT, 'package.json'), 'utf8'));
   const manifest = JSON.parse(readFileSync(join(PROJECT_ROOT, 'plugin.json'), 'utf8'));
   assert.equal(manifest.name, 'agy-thinking-translator');
   assert.equal(pkg.name, 'agy-thinking-translator');
-  assert.equal(manifest.version, '1.0.0');
+  assert.equal(manifest.version, '1.0.1');
   assert.equal(pkg.version, manifest.version);
   assert.equal(PLUGIN_VERSION, manifest.version);
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
@@ -256,7 +257,37 @@ test('panel-server.mjs serves healthz, preload, boot-injected HTML, and protects
   }
 });
 
-test('cdp-injector.mjs builds valid JS bundle and respects config.json disabled/missing plugin.json', () => {
+test('cdp-injector.mjs builds valid JS bundle, accepts http/https loopback targets, and respects config.json disabled/missing plugin.json', () => {
+  assert.equal(isValidRendererPage({ type: 'page', url: 'http://127.0.0.1:58202/c/abc', webSocketDebuggerUrl: 'ws://127.0.0.1:61310/devtools/page/1' }), true);
+  assert.equal(isValidRendererPage({ type: 'page', url: 'https://127.0.0.1:50006/c/abc', webSocketDebuggerUrl: 'ws://127.0.0.1:61310/devtools/page/1' }), true);
+  assert.equal(isValidRendererPage({ type: 'page', url: 'http://localhost:58202/c/abc', webSocketDebuggerUrl: 'ws://127.0.0.1:61310/devtools/page/1' }), true);
+  assert.equal(isValidRendererPage({ type: 'page', url: 'https://evil.example/c/abc', webSocketDebuggerUrl: 'ws://127.0.0.1:61310/devtools/page/1' }), false);
+  assert.equal(isValidRendererPage({ type: 'iframe', url: 'plugin://agy-thinking-translator--translator-63926/', webSocketDebuggerUrl: 'ws://127.0.0.1:61310/devtools/page/2' }), false);
+
+  const rendererSrc = readFileSync(join(PROJECT_ROOT, 'lib', 'tt-renderer.js'), 'utf8');
+  const checkRendererOriginGuard = (protocol, hostname) => {
+    let passedGuard = false;
+    const ctx = {
+      location: { protocol, hostname },
+      globalThis: {
+        __AGThinkingTranslator: {
+          dispose() {
+            passedGuard = true;
+          },
+        },
+        __AGThinkingTranslatorCore: null,
+      },
+    };
+    vm.runInNewContext(rendererSrc, ctx, { filename: 'tt-renderer-guard.js' });
+    return passedGuard;
+  };
+  assert.equal(checkRendererOriginGuard('http:', '127.0.0.1'), true);
+  assert.equal(checkRendererOriginGuard('https:', '127.0.0.1'), true);
+  assert.equal(checkRendererOriginGuard('http:', 'localhost'), true);
+  assert.equal(checkRendererOriginGuard('https:', 'localhost'), true);
+  assert.equal(checkRendererOriginGuard('https:', 'evil.example'), false);
+  assert.equal(checkRendererOriginGuard('data:', ''), false);
+
   const bundle = buildInjectionBundle({ port: 12345, token: 'abc', includeWatchdog: true });
   assert.doesNotThrow(() => new vm.Script(bundle, { filename: 'tt-bundle.js' }));
   const cleanup = buildCleanupExpression('abc');
@@ -605,6 +636,109 @@ test('prepareIsolatedWorkerDir dynamically excludes global plugins, skills, rule
     }
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('auth preflight fails fast when agy CLI is unauthenticated without spawning workers', async () => {
+  const {
+    AGY_AUTH_REQUIRED_MSG,
+    isAgyAuthErrorMessage,
+    checkAgyAuthAsync,
+    AgyTranslationService,
+  } = require('../lib/tt-backend.js');
+
+  assert.equal(isAgyAuthErrorMessage('Error: Please sign in to view available models.'), true);
+  assert.equal(isAgyAuthErrorMessage('error getting token source: You are not logged into Antigravity.'), true);
+  assert.equal(isAgyAuthErrorMessage('Print mode: auth timed out'), true);
+  assert.equal(isAgyAuthErrorMessage('unknown command: models'), false);
+
+  // Non-auth failure from checkAgyAuthAsync must NOT be misclassified as authRequired
+  const nonAuthCheck = await checkAgyAuthAsync(process.execPath, { timeoutMs: 5000 });
+  assert.equal(nonAuthCheck.ok, false);
+  assert.equal(nonAuthCheck.authRequired, false);
+
+  const tempState = mkdtempSync(join(tmpdir(), 'ag-tt-auth-'));
+  const fakeAgy = join(tempState, process.platform === 'win32' ? 'agy.exe' : 'agy');
+  writeFileSync(fakeAgy, 'stub', 'utf8');
+
+  let authState = { ok: false, authRequired: true, error: AGY_AUTH_REQUIRED_MSG };
+  let checkCalls = 0;
+  let workerCalled = false;
+
+  const svc = new AgyTranslationService({
+    stateDir: tempState,
+    agyPath: fakeAgy,
+    autoCleanConversations: false,
+    checkAuth: async () => {
+      checkCalls++;
+      return authState;
+    },
+  });
+
+  try {
+    // Seed one cached translation so we verify cache hits still succeed when logged out
+    const { DEFAULT_MODEL, computeCacheKey, computeCanonicalCacheKey } = require('../lib/tt-core.js');
+    svc.cache.set(
+      computeCacheKey('Cached line', '简体中文', DEFAULT_MODEL),
+      {
+        canonicalKey: computeCanonicalCacheKey('Cached line', '简体中文', DEFAULT_MODEL),
+        translation: '已缓存译文',
+        targetLang: '简体中文',
+        model: DEFAULT_MODEL,
+      },
+    );
+
+    svc._withOperationWorker = async () => {
+      workerCalled = true;
+      return { ok: true, translation: 'should not reach' };
+    };
+
+    const singleFail = await svc.translate({ text: 'Need login' });
+    assert.equal(singleFail.ok, false);
+    assert.equal(singleFail.error, AGY_AUTH_REQUIRED_MSG);
+    assert.equal(workerCalled, false);
+    assert.equal(checkCalls, 1);
+
+    const batchRes = await svc.translateBatch({
+      items: [
+        { id: 'c1', text: 'Cached line' },
+        { id: 'u1', text: 'Uncached line 1' },
+        { id: 'u2', text: 'Uncached line 2' },
+      ],
+    });
+    assert.equal(batchRes.ok, false);
+    assert.equal(batchRes.error, AGY_AUTH_REQUIRED_MSG);
+    assert.equal(batchRes.results.c1.ok, true);
+    assert.equal(batchRes.results.c1.translation, '已缓存译文');
+    assert.equal(batchRes.results.u1.ok, false);
+    assert.equal(batchRes.results.u1.error, AGY_AUTH_REQUIRED_MSG);
+    assert.equal(batchRes.results.u2.error, AGY_AUTH_REQUIRED_MSG);
+    assert.equal(workerCalled, false);
+    assert.equal(checkCalls, 2);
+
+    // Simulate user logging in via terminal without restarting the sidecar
+    authState = { ok: true, authRequired: false, models: [] };
+    svc._withOperationWorker = async (_agyPath, _model, fn) => fn({
+      closing: false,
+      aborted: false,
+      turns: 0,
+      lastTargetLang: null,
+      runTurn: async () => '已恢复翻译',
+      close: () => {},
+    });
+
+    const recovered = await svc.translate({ text: 'Recovered line' });
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.translation, '已恢复翻译');
+    assert.equal(checkCalls, 3);
+
+    // Next uncached call skips checkAuth once authVerified === true
+    const cachedAuth = await svc.translate({ text: 'Second recovered line' });
+    assert.equal(cachedAuth.ok, true);
+    assert.equal(checkCalls, 3);
+  } finally {
+    svc.dispose();
+    rmSync(tempState, { recursive: true, force: true });
   }
 });
 

@@ -1,6 +1,6 @@
 {
   "name": "agy-thinking-translator",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Native Antigravity Plugin + Sidecar evolution of buaazp/antigravity-thinking-translator (runtime CDP injection, zero host-file patching).",
   "repository": {
     "type": "git",
