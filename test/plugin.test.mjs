@@ -44,7 +44,7 @@ test('plugin.json, package.json, tt-core PLUGIN_VERSION, and sidecar.json stay i
   const manifest = JSON.parse(readFileSync(join(PROJECT_ROOT, 'plugin.json'), 'utf8'));
   assert.equal(manifest.name, 'agy-thinking-translator');
   assert.equal(pkg.name, 'agy-thinking-translator');
-  assert.equal(manifest.version, '1.0.1');
+  assert.equal(manifest.version, '1.0.2');
   assert.equal(pkg.version, manifest.version);
   assert.equal(PLUGIN_VERSION, manifest.version);
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
@@ -740,5 +740,18 @@ test('auth preflight fails fast when agy CLI is unauthenticated without spawning
     svc.dispose();
     rmSync(tempState, { recursive: true, force: true });
   }
+});
+
+test('resolveDarkTheme handles Antigravity light/dark classes, color-scheme, and transparent backgrounds', () => {
+  const { resolveDarkTheme } = require('../lib/tt-core.js');
+
+  assert.equal(resolveDarkTheme({ bodyClass: 'theme-standalone theme-light', backgroundColors: ['rgba(0, 0, 0, 0)'], prefersDark: true }), false);
+  assert.equal(resolveDarkTheme({ bodyClass: 'theme-standalone theme-dark', backgroundColors: ['rgba(0, 0, 0, 0)'], prefersDark: false }), true);
+  assert.equal(resolveDarkTheme({ htmlDataTheme: 'light', bodyClass: 'theme-dark' }), false);
+  assert.equal(resolveDarkTheme({ htmlColorScheme: 'light', prefersDark: true }), false);
+  assert.equal(resolveDarkTheme({ backgroundColors: ['rgba(0, 0, 0, 0)', '#FFFFFF'], prefersDark: true }), false);
+  assert.equal(resolveDarkTheme({ backgroundColors: ['rgba(0, 0, 0, 0)', '#18181B'], prefersDark: false }), true);
+  assert.equal(resolveDarkTheme({ backgroundColors: ['rgba(0, 0, 0, 0)'], prefersDark: false }), false);
+  assert.equal(resolveDarkTheme({ htmlClass: 'overlay-scrollbars' }), null);
 });
 
