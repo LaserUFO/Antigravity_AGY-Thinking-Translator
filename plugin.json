@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agy-thinking-translator",
   "displayName": "AGY Thinking Translator · 思考过程翻译",
-  "description": "Auto-translate model thinking blocks, step titles, and conversation titles in Google Antigravity using built-in models via agy CLI, running as a native Sidecar plugin without patching host files.",
-  "version": "1.0.2",
+  "description": "Auto-translate model thinking blocks, step titles, and conversation titles in Google Antigravity using either built-in AI models (via agy CLI) or zero-quota Google/Edge machine translation, running as a native Sidecar plugin without patching host files.",
+  "version": "1.0.3",
   "logo": "assets/logo.svg",
   "author": {
     "name": "LaserUFO (adapted from buaazp/antigravity-thinking-translator)",

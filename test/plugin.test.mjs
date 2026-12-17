@@ -44,7 +44,7 @@ test('plugin.json, package.json, tt-core PLUGIN_VERSION, and sidecar.json stay i
   const manifest = JSON.parse(readFileSync(join(PROJECT_ROOT, 'plugin.json'), 'utf8'));
   assert.equal(manifest.name, 'agy-thinking-translator');
   assert.equal(pkg.name, 'agy-thinking-translator');
-  assert.equal(manifest.version, '1.0.2');
+  assert.equal(manifest.version, '1.0.3');
   assert.equal(pkg.version, manifest.version);
   assert.equal(PLUGIN_VERSION, manifest.version);
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
@@ -250,6 +250,11 @@ test('panel-server.mjs serves healthz, preload, boot-injected HTML, and protects
     const stateJson = await okAuth.json();
     assert.equal(stateJson.ok, true);
     assert.equal(stateJson.bridgePort, bridge.port);
+    const findLang = (id) => (stateJson.freeLanguages || []).find((x) => x.id === id);
+    assert.ok(findLang('yue')?.aliases?.includes('广东话'));
+    assert.ok(findLang('en')?.aliases?.includes('英文'));
+    assert.ok(findLang('ja')?.aliases?.includes('jp'));
+    assert.ok(findLang('ko')?.aliases?.includes('kr'));
   } finally {
     await panel.close();
     await bridge.close();
@@ -753,5 +758,270 @@ test('resolveDarkTheme handles Antigravity light/dark classes, color-scheme, and
   assert.equal(resolveDarkTheme({ backgroundColors: ['rgba(0, 0, 0, 0)', '#18181B'], prefersDark: false }), true);
   assert.equal(resolveDarkTheme({ backgroundColors: ['rgba(0, 0, 0, 0)'], prefersDark: false }), false);
   assert.equal(resolveDarkTheme({ htmlClass: 'overlay-scrollbars' }), null);
+});
+
+test('free engine isolates cache keys, skips agy auth/usage, avoids caching skipped text, and honors abort signal', async () => {
+  const { ENGINE_AGY, ENGINE_FREE, FREE_ENGINE_MODEL_KEY, normalizeSettings, getEffectiveModelKey, DEFAULT_MODEL } = require('../lib/tt-core.js');
+  const { AgyTranslationService } = require('../lib/tt-backend.js');
+
+  assert.equal(normalizeSettings({}).engine, ENGINE_AGY);
+  assert.equal(normalizeSettings({ engine: ENGINE_FREE }).engine, ENGINE_FREE);
+  assert.equal(getEffectiveModelKey({ engine: ENGINE_FREE, model: DEFAULT_MODEL }), FREE_ENGINE_MODEL_KEY);
+  assert.equal(getEffectiveModelKey({ engine: ENGINE_AGY, model: DEFAULT_MODEL }), DEFAULT_MODEL);
+
+  const tempState = mkdtempSync(join(tmpdir(), 'ag-tt-free-'));
+  let checkCalls = 0;
+  const svc = new AgyTranslationService({
+    stateDir: tempState,
+    checkAuth: async () => { checkCalls += 1; return { ok: false, authRequired: true, error: 'should not run' }; },
+  });
+  try {
+    let seenSignal = null;
+    svc.freeTranslator = {
+      translate: async ({ text, signal }) => {
+        seenSignal = signal;
+        if (signal?.aborted) throw new Error('aborted');
+        if (text === '纯中文无需翻译') return { text, skipped: true, tokensIntact: true, transport: 'skip' };
+        return { text: `译:${text}`, skipped: false, tokensIntact: true, transport: 'google-html' };
+      },
+      translateBatch: async ({ texts, signal, onItemComplete }) => {
+        seenSignal = signal;
+        if (signal?.aborted) throw new Error('aborted');
+        const results = texts.map((t, idx) => {
+          const res = t === '纯中文无需翻译'
+            ? { text: t, skipped: true, tokensIntact: true, transport: 'skipped' }
+            : { text: `批译:${t}`, skipped: false, tokensIntact: true, transport: 'google-html' };
+          onItemComplete?.(idx, res);
+          return res;
+        });
+        return { ok: true, results, transport: 'google-html' };
+      },
+    };
+
+    const r1 = await svc.translate({ text: 'Hello world', targetLang: '简体中文', engine: ENGINE_FREE });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.translation, '译:Hello world');
+    assert.equal(r1.model, FREE_ENGINE_MODEL_KEY);
+    assert.equal(checkCalls, 0);
+    assert.equal(svc.getUsageStats().requests, 0);
+    assert.equal(svc.checkCache({ items: [{ id: 'a', text: 'Hello world' }], targetLang: '简体中文', engine: ENGINE_FREE }).hits.a, '译:Hello world');
+    assert.equal(svc.checkCache({ items: [{ id: 'a', text: 'Hello world' }], targetLang: '简体中文', engine: ENGINE_AGY, model: DEFAULT_MODEL }).hits.a, undefined);
+
+    // skipped text must not be persisted into cache (both single and batch)
+    const rSkip = await svc.translate({ text: '纯中文无需翻译', targetLang: '简体中文', engine: ENGINE_FREE });
+    assert.equal(rSkip.ok, true);
+    assert.equal(svc.checkCache({ items: [{ id: 's', text: '纯中文无需翻译' }], targetLang: '简体中文', engine: ENGINE_FREE }).hits.s, undefined);
+
+    const bProgress = [];
+    const bRes = await svc.translateBatch({
+      items: [
+        { id: 'b1', text: 'Hello world' },
+        { id: 'b2', text: 'Second paragraph' },
+        { id: 'b3', text: '纯中文无需翻译' },
+      ],
+      targetLang: '简体中文',
+      engine: ENGINE_FREE,
+      onItemProgress: ev => bProgress.push(ev),
+    });
+    assert.equal(bRes.ok, true);
+    assert.equal(bRes.engine, ENGINE_FREE);
+    assert.equal(bRes.results.b1.cached, true);
+    assert.equal(bRes.results.b2.translation, '批译:Second paragraph');
+    assert.equal(bRes.results.b3.translation, '纯中文无需翻译');
+    assert.equal(svc.checkCache({ items: [{ id: 'x', text: 'Second paragraph' }], targetLang: '简体中文', engine: ENGINE_FREE }).hits.x, '批译:Second paragraph');
+    assert.equal(svc.checkCache({ items: [{ id: 'y', text: '纯中文无需翻译' }], targetLang: '简体中文', engine: ENGINE_FREE }).hits.y, undefined);
+    assert.ok(bProgress.length >= 3);
+    assert.equal(checkCalls, 0);
+    assert.equal(svc.getUsageStats().requests, 0);
+
+    // AbortSignal propagation
+    const ac = new AbortController();
+    ac.abort();
+    const rAbort = await svc.translate({ text: 'Abort me', targetLang: '简体中文', engine: ENGINE_FREE, signal: ac.signal });
+    assert.equal(rAbort.ok, false);
+    assert.equal(seenSignal, ac.signal);
+  } finally {
+    svc.dispose();
+    rmSync(tempState, { recursive: true, force: true });
+  }
+});
+
+test('free-translator masks/unmasks technical markdown, falls back across transports, and proxies HTTP requests', async () => {
+  const http = require('node:http');
+  const {
+    maskTechnicalMarkdown,
+    unmaskTechnicalMarkdown,
+    shouldSkipTranslation,
+    mapTargetLang,
+    createFreeTranslator,
+    createEnvProxyFetcher,
+  } = require('../lib/free-translator.js');
+
+  const src = 'Inspect `lib/tt-core.js` at C:\\Users\\dev\\a.js and https://example.com/a?b=1 with --strict and $NODE_ENV.\n```js\nconst a = 1;\n```';
+  const { masked, tokens } = maskTechnicalMarkdown(src);
+  // Simulate fullwidth placeholder corruption from machine translation
+  const mangled = masked.replace(/\{\{(\d+)\}\}/g, (_, n) => `｛｛${String(n).replace(/\d/g, d => String.fromCharCode(0xff10 + Number(d)))}｝｝`);
+  const restored = unmaskTechnicalMarkdown(mangled, tokens);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.text, src);
+
+  const {
+    FREE_LANGUAGE_CATALOG,
+    resolveFreeTargetLang,
+    searchFreeTargetLanguages,
+  } = require('../lib/tt-core.js');
+
+  assert.ok(FREE_LANGUAGE_CATALOG.length >= 140, 'should include full dual-supported catalog');
+  assert.equal(shouldSkipTranslation('这是一段纯中文思考过程，无需翻译。', 'zh-CN'), true);
+  assert.equal(shouldSkipTranslation('Checking the renderer state now.', 'zh-CN'), false);
+  assert.equal(mapTargetLang('中文').lang, 'zh-CN');
+  assert.equal(mapTargetLang('pt_BR.UTF-8').lang, 'pt-BR');
+  assert.equal(mapTargetLang('粤语').google, 'yue');
+  assert.equal(mapTargetLang('印地语').google, 'hi');
+  assert.equal(mapTargetLang('希伯来语').google, 'iw');
+  assert.equal(mapTargetLang('希伯来语').edge, 'he');
+  assert.equal(mapTargetLang('菲律宾语').edge, 'fil');
+  assert.equal(mapTargetLang('库尔德语（索拉尼语）').edge, 'ku');
+  assert.equal(mapTargetLang('ku').edge, 'kmr');
+  assert.equal(mapTargetLang('世界语').edge, '');
+  assert.equal(mapTargetLang('火星语').supported, false);
+  assert.equal(resolveFreeTargetLang('粤语 (yue)').lang, 'yue');
+
+  assert.ok(searchFreeTargetLanguages('').some(x => x.id === 'en'));
+  assert.equal(searchFreeTargetLanguages('粤')[0].id, 'yue');
+  assert.equal(searchFreeTargetLanguages('hi')[0].id, 'hi');
+
+  // 3-tier transport fallback: google-html fails -> google-gtx throws -> edge succeeds & becomes sticky
+  const calls = [];
+  const translator = createFreeTranslator({
+    fetcher: async (url) => {
+      calls.push(url);
+      if (url.includes('translate-pa.googleapis.com')) return { ok: false, status: 503 };
+      if (url.includes('translate.googleapis.com')) throw new Error('network error');
+      return { ok: true, status: 200, json: async () => ['你好世界'] };
+    },
+  });
+  const res = await translator.translate({ text: 'Hello world', targetLang: '简体中文' });
+  assert.equal(res.ok, true);
+  assert.equal(res.transport, 'edge');
+  assert.equal(res.text, '你好世界');
+  assert.equal(calls.length, 3);
+
+  // Google-only language (eo) skips Edge transport cleanly
+  const eoCalls = [];
+  const eoTranslator = createFreeTranslator({
+    fetcher: async (url) => {
+      eoCalls.push(url);
+      if (url.includes('translate-pa.googleapis.com')) return { ok: false, status: 503 };
+      if (url.includes('translate.googleapis.com')) throw new Error('gtx down');
+      return { ok: true, status: 200, json: async () => ['Should not call edge'] };
+    },
+  });
+  await assert.rejects(eoTranslator.translate({ text: 'Hello', targetLang: '世界语' }), /gtx down/);
+  assert.equal(eoCalls.some(u => u.includes('edge.microsoft.com')), false);
+
+  // Proxy fetcher HTTP test + NO_PROXY bypass
+  const target = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ proxied: Boolean(req.headers['proxy-authorization']) }));
+  });
+  await new Promise(r => target.listen(0, '127.0.0.1', r));
+  const targetPort = target.address().port;
+
+  const proxy = http.createServer((req, res) => {
+    const u = new URL(req.url);
+    const fwd = http.request({ host: u.hostname, port: u.port, method: req.method, path: `${u.pathname}${u.search}`, headers: req.headers }, pRes => {
+      res.writeHead(pRes.statusCode, pRes.headers);
+      pRes.pipe(res);
+    });
+    req.pipe(fwd);
+  });
+  await new Promise(r => proxy.listen(0, '127.0.0.1', r));
+  const proxyPort = proxy.address().port;
+
+  try {
+    const fetcher = createEnvProxyFetcher({
+      env: { HTTP_PROXY: `http://u:p@127.0.0.1:${proxyPort}`, NO_PROXY: 'localhost' },
+    });
+    const proxiedRes = await (await fetcher(`http://127.0.0.1:${targetPort}/hi`)).json();
+    assert.equal(proxiedRes.proxied, true);
+  } finally {
+    proxy.close();
+    target.close();
+  }
+});
+
+test('tt-renderer imports all core symbols it references and live-bridge aborts on client disconnect', async () => {
+  const core = require('../lib/tt-core.js');
+  const rendererSrc = readFileSync(join(PROJECT_ROOT, 'lib', 'tt-renderer.js'), 'utf8');
+  const match = rendererSrc.match(/const\s*\{([\s\S]*?)\}\s*=\s*core/);
+  assert.ok(match, 'tt-renderer.js must destructure core');
+  const imported = new Set(match[1].split(/[\s,]+/).filter(Boolean));
+  for (const key of Object.keys(core)) {
+    if (new RegExp(`(?<![.\\w$])${key}(?![\\w$])`).test(rendererSrc)) {
+      assert.ok(imported.has(key), `tt-renderer.js uses core.${key} without destructuring it`);
+    }
+  }
+
+  const tempState = mkdtempSync(join(tmpdir(), 'ag-tt-abort-'));
+  const bridge = await createLiveBridgeServer({
+    stateDir: tempState,
+    token: 'abort-tok',
+    initialOrigins: ['http://127.0.0.1:50006'],
+  });
+  let observedSignal = null;
+  bridge.service.freeTranslator = {
+    translate: ({ signal }) => {
+      observedSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('client aborted')), { once: true });
+      });
+    },
+    translateBatch: async ({ texts }) => ({
+      ok: true,
+      results: texts.map(t => ({ text: `F:${t}`, skipped: false, tokensIntact: true })),
+    }),
+  };
+
+  try {
+    const batchRes = await fetch(`http://127.0.0.1:${bridge.port}/translate-batch`, {
+      method: 'POST',
+      headers: {
+        Origin: 'http://127.0.0.1:50006',
+        'X-AG-TT-Token': 'abort-tok',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ items: [{ id: '1', text: 'Hi' }], engine: 'free' }),
+    });
+    assert.equal(batchRes.status, 200);
+    const ndjson = await batchRes.text();
+    assert.match(ndjson, /"engine":"free"/);
+    assert.match(ndjson, /"translation":"F:Hi"/);
+
+    const ac = new AbortController();
+    const fetchPromise = fetch(`http://127.0.0.1:${bridge.port}/translate`, {
+      method: 'POST',
+      headers: {
+        Origin: 'http://127.0.0.1:50006',
+        'X-AG-TT-Token': 'abort-tok',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text: 'hello world', engine: 'free' }),
+      signal: ac.signal,
+    }).catch(() => {});
+    await new Promise(r => setTimeout(r, 80));
+    ac.abort();
+    await fetchPromise;
+    await new Promise(r => setTimeout(r, 80));
+    assert.ok(observedSignal?.aborted, 'live-bridge /translate must abort signal when client disconnects');
+    assert.equal(rendererSrc.includes('shadow.activeElement !== customInput'), true);
+    assert.equal(rendererSrc.includes('document.activeElement !== customInput'), false);
+    const sidecarHtml = readFileSync(join(PROJECT_ROOT, 'sidecars', 'translator', 'index.html'), 'utf8');
+    assert.equal(sidecarHtml.includes('resolveSidecarFreeLang'), true);
+    assert.equal(sidecarHtml.includes('opt-custom-lang-hint'), true);
+  } finally {
+    await bridge.close();
+    rmSync(tempState, { recursive: true, force: true });
+  }
 });
 

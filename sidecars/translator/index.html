@@ -97,6 +97,35 @@
       color: var(--fg);
       font-size: 12px;
     }
+    .lang-suggest {
+      display: none;
+      margin-top: 4px;
+      max-height: 150px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--bg);
+      padding: 3px;
+    }
+    .lang-suggest[data-open="true"] { display: block; }
+    .lang-opt {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      border: none;
+      background: transparent;
+      color: var(--fg);
+      border-radius: 5px;
+      padding: 4px 7px;
+      font-size: 12px;
+      text-align: left;
+    }
+    .lang-opt:hover,
+    .lang-opt[data-active="true"] {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
     button {
       cursor: pointer;
@@ -213,12 +242,21 @@
       </div>
       <div class="row">
         <div style="flex:1;">
-          <div style="margin-bottom:4px;">目标语言</div>
-          <select id="opt-lang"></select>
-          <input id="opt-custom-lang" type="text" placeholder="输入自定义语言名称..." style="margin-top:6px;display:none;" />
+          <div style="margin-bottom:4px;">翻译引擎</div>
+          <select id="opt-engine"></select>
+          <div id="opt-engine-hint" class="muted" style="margin-top:4px;"></div>
         </div>
       </div>
       <div class="row">
+        <div style="flex:1;">
+          <div style="margin-bottom:4px;">目标语言</div>
+          <select id="opt-lang"></select>
+          <input id="opt-custom-lang" type="text" placeholder="输入自定义语言名称..." style="margin-top:6px;display:none;" autocomplete="off" />
+          <div id="opt-lang-suggest" class="lang-suggest" data-open="false"></div>
+          <div id="opt-custom-lang-hint" class="muted" style="display:none;color:var(--warn);margin-top:4px;font-size:11px;"></div>
+        </div>
+      </div>
+      <div id="row-model" class="row">
         <div style="flex:1;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
             <span>翻译模型</span>
@@ -259,15 +297,20 @@
         pill.textContent = `等待窗口 (${cdp.state || 'waiting'})`;
       }
 
+      const s = state.settings || {};
+      const isFreeEngine = s.engine === 'free';
+
       $('stat-cdp').textContent = cdp.cdpPort ? `端口 ${cdp.cdpPort} (${cdp.attachedCount || 0} 活跃)` : '未开启 DevToolsActivePort';
-      $('stat-agy').textContent = state.agy?.ok ? state.agy.agyPath : '未检测到 agy';
+      $('stat-agy').textContent = state.agy?.ok
+        ? state.agy.agyPath
+        : (isFreeEngine ? '机器翻译免依赖' : '未检测到 agy');
       $('stat-bridge').textContent = state.bridgePort ? `127.0.0.1:${state.bridgePort}` : '-';
       $('stat-cache').textContent = `${state.cacheStats?.count ?? 0} / ${state.cacheStats?.maxEntries ?? 2000}`;
 
       const hint = $('hint-box');
-      if (!state.agy?.ok) {
+      if (!isFreeEngine && !state.agy?.ok) {
         hint.style.display = 'block';
-        hint.textContent = state.agy?.error || '未找到 agy CLI，请先安装并完成登录。';
+        hint.textContent = state.agy?.error || '未找到 agy CLI，请先安装并完成登录，或切换为「机器翻译」。';
       } else if (cdp.state === 'no-cdp') {
         hint.style.display = 'block';
         hint.textContent = '未读取到 DevToolsActivePort，请确认 Antigravity 已启用本地调试端口后重启客户端。';
@@ -278,7 +321,25 @@
         hint.style.display = 'none';
       }
 
-      const s = state.settings || {};
+      const engineSelect = $('opt-engine');
+      engineSelect.innerHTML = '';
+      const engines = state.translationEngines || [
+        { value: 'agy', label: 'AI 翻译' },
+        { value: 'free', label: '机器翻译' }
+      ];
+      for (const item of engines) {
+        const opt = document.createElement('option');
+        opt.value = item.value;
+        opt.textContent = item.label;
+        engineSelect.appendChild(opt);
+      }
+      engineSelect.value = s.engine || 'agy';
+      $('opt-engine-hint').textContent = isFreeEngine
+        ? 'Google / Edge 免费通道，不消耗配额'
+        : '使用内置 AI 模型，消耗配额';
+      const rowModel = $('row-model');
+      if (rowModel) rowModel.style.display = isFreeEngine ? 'none' : '';
+
       $('opt-enabled').checked = Boolean(s.enabled);
       $('opt-pretranslate').checked = Boolean(s.pretranslateCollapsed);
       $('opt-conv-title').checked = Boolean(s.autoTranslateConversationTitle);
@@ -290,13 +351,20 @@
       for (const item of state.supportedLanguages || []) {
         const opt = document.createElement('option');
         opt.value = item.value;
-        opt.textContent = item.label;
+        opt.textContent = item.value === '__custom__' && isFreeEngine ? '查找 / 更多语言...' : item.label;
         langSelect.appendChild(opt);
       }
       langSelect.value = s.targetLang || '简体中文';
       const customLang = $('opt-custom-lang');
       customLang.style.display = langSelect.value === '__custom__' ? 'block' : 'none';
-      customLang.value = s.customTargetLang || '';
+      customLang.placeholder = isFreeEngine ? '输入语言名或代码查找（140+ 种），如：粤语 / hi' : '输入自定义语言名称...';
+      if (document.activeElement !== customLang) {
+        customLang.value = s.customTargetLang || '';
+      }
+      if (!isFreeEngine || langSelect.value !== '__custom__') {
+        $('opt-lang-suggest').setAttribute('data-open', 'false');
+      }
+      updateSidecarCustomLangHint(customLang.value);
 
       const modelSelect = $('opt-model');
       modelSelect.innerHTML = '';
@@ -336,11 +404,177 @@
     $('opt-conv-title').onchange = (e) => savePatch({ autoTranslateConversationTitle: e.target.checked });
     $('opt-display-mode').onchange = (e) => savePatch({ displayMode: e.target.value });
     $('opt-translation-mode').onchange = (e) => savePatch({ translationMode: e.target.value });
+    $('opt-engine').onchange = (e) => savePatch({ engine: e.target.value });
     $('opt-lang').onchange = (e) => {
       $('opt-custom-lang').style.display = e.target.value === '__custom__' ? 'block' : 'none';
       savePatch({ targetLang: e.target.value });
+      if (e.target.value === '__custom__') setTimeout(() => $('opt-custom-lang').focus(), 40);
     };
-    $('opt-custom-lang').onchange = (e) => savePatch({ targetLang: '__custom__', customTargetLang: e.target.value.trim() });
+    const QUICK_LANG_IDS = new Set(['en', 'yue', 'ar', 'hi', 'it', 'nl', 'pl', 'tr', 'vi', 'th', 'uk', 'id', 'he', 'sv', 'el', 'pt-PT']);
+    const getLangSearchTerms = (item) => [
+      item.id,
+      item.zh,
+      item.en,
+      ...(Array.isArray(item.aliases) ? item.aliases : [])
+    ].map(x => String(x || '').trim().toLowerCase()).filter(Boolean);
+
+    const resolveSidecarFreeLang = (rawLang) => {
+      const raw = String(rawLang || '').trim();
+      if (!raw) return null;
+      const list = Array.isArray(currentState?.freeLanguages) ? currentState.freeLanguages : [];
+      const matchTerm = (term) => {
+        if (!term) return null;
+        const byId = list.find(x => x.id.toLowerCase() === term);
+        if (byId) return byId;
+        return list.find(x => getLangSearchTerms(x).includes(term)) || null;
+      };
+      const lowered = raw.toLowerCase();
+      const direct = matchTerm(lowered);
+      if (direct) return direct;
+      const normalized = lowered.split(/[.@]/)[0].trim().replace(/_/g, '-');
+      const normHit = matchTerm(normalized);
+      if (normHit) return normHit;
+      const base = normalized.split('-')[0];
+      const baseHit = matchTerm(base);
+      if (baseHit) return baseHit;
+      const paren = raw.match(/\(([a-z]{2,3}(?:-[a-z]{2,8})?)\)\s*$/i);
+      return paren ? matchTerm(paren[1].toLowerCase()) : null;
+    };
+
+    const searchSidecarFreeLangs = (query, limit = 24) => {
+      const list = Array.isArray(currentState?.freeLanguages) ? currentState.freeLanguages : [];
+      const q = String(query || '').trim().toLowerCase();
+      if (!q) {
+        return list.filter(x => QUICK_LANG_IDS.has(x.id)).slice(0, limit);
+      }
+      const scored = [];
+      for (const item of list) {
+        let best = 99;
+        for (const term of getLangSearchTerms(item)) {
+          if (term === q) { best = 0; break; }
+          if (term.startsWith(q)) best = Math.min(best, 1);
+          else if (term.includes(q)) best = Math.min(best, 2);
+        }
+        if (best < 99) {
+          scored.push({ item, score: best, quick: QUICK_LANG_IDS.has(item.id) ? 0 : 1 });
+        }
+      }
+      scored.sort((a, b) => a.score - b.score || a.quick - b.quick || a.item.id.length - b.item.id.length);
+      return scored.slice(0, limit).map(x => x.item);
+    };
+
+    const updateSidecarCustomLangHint = (rawVal) => {
+      const hintEl = $('opt-custom-lang-hint');
+      if (!hintEl) return;
+      const val = String(rawVal !== undefined ? rawVal : ($('opt-custom-lang')?.value || '')).trim();
+      const showWarn =
+        currentState?.settings?.engine === 'free' &&
+        $('opt-lang')?.value === '__custom__' &&
+        val.length > 0 &&
+        !resolveSidecarFreeLang(val);
+      if (showWarn) {
+        hintEl.textContent = '未匹配到机器翻译支持语言，请换关键词查找或切换「AI 翻译」';
+        hintEl.style.display = 'block';
+      } else {
+        hintEl.textContent = '';
+        hintEl.style.display = 'none';
+      }
+    };
+
+    const renderSidecarLangSuggest = (query) => {
+      const box = $('opt-lang-suggest');
+      if (!box || currentState?.settings?.engine !== 'free' || $('opt-lang').value !== '__custom__') {
+        if (box) box.setAttribute('data-open', 'false');
+        return;
+      }
+      const q = String(query || '').trim();
+      const matches = searchSidecarFreeLangs(q, 24);
+      const activeMatch = resolveSidecarFreeLang($('opt-custom-lang').value || currentState?.settings?.customTargetLang || '');
+      box.innerHTML = '';
+      for (const item of matches) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'lang-opt';
+        if (activeMatch && activeMatch.id === item.id) {
+          btn.setAttribute('data-active', 'true');
+        }
+        const left = document.createElement('span');
+        left.textContent = `${item.zh} · `;
+        const enSpan = document.createElement('span');
+        enSpan.className = 'muted';
+        enSpan.textContent = item.en;
+        left.appendChild(enSpan);
+        const codeSpan = document.createElement('span');
+        codeSpan.className = 'muted';
+        codeSpan.textContent = item.id;
+        btn.appendChild(left);
+        btn.appendChild(codeSpan);
+        btn.onmousedown = (ev) => ev.preventDefault();
+        btn.onclick = () => {
+          $('opt-custom-lang').value = item.zh;
+          box.setAttribute('data-open', 'false');
+          updateSidecarCustomLangHint(item.zh);
+          savePatch({ targetLang: '__custom__', customTargetLang: item.zh });
+        };
+        box.appendChild(btn);
+      }
+      if (!matches.length && q) {
+        const empty = document.createElement('div');
+        empty.className = 'muted';
+        empty.style.padding = '4px 6px';
+        empty.textContent = '未匹配到支持语言';
+        box.appendChild(empty);
+      }
+      box.setAttribute('data-open', matches.length || q ? 'true' : 'false');
+    };
+
+    const commitSidecarCustomLang = (overrideVal) => {
+      const val = String(overrideVal !== undefined ? overrideVal : ($('opt-custom-lang').value || '')).trim();
+      if (currentState?.settings?.engine === 'free' && val && !resolveSidecarFreeLang(val)) {
+        updateSidecarCustomLangHint(val);
+        return;
+      }
+      updateSidecarCustomLangHint(val);
+      if (val !== (currentState?.settings?.customTargetLang || '') || $('opt-lang').value !== '__custom__') {
+        void savePatch({ targetLang: '__custom__', customTargetLang: val });
+      }
+    };
+
+    $('opt-custom-lang').onfocus = (e) => {
+      if (currentState?.settings?.engine !== 'free') return;
+      const curVal = String(e.target.value || '').trim();
+      const q = curVal && curVal === (currentState?.settings?.customTargetLang || '') && resolveSidecarFreeLang(curVal) ? '' : curVal;
+      renderSidecarLangSuggest(q);
+    };
+    $('opt-custom-lang').oninput = (e) => {
+      updateSidecarCustomLangHint(e.target.value);
+      renderSidecarLangSuggest(e.target.value);
+    };
+    $('opt-custom-lang').onblur = () => { $('opt-lang-suggest').setAttribute('data-open', 'false'); };
+    $('opt-custom-lang').onchange = () => commitSidecarCustomLang();
+    $('opt-custom-lang').onkeydown = (ev) => {
+      if (ev.key === 'Escape') {
+        $('opt-lang-suggest').setAttribute('data-open', 'false');
+        return;
+      }
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        const raw = ($('opt-custom-lang').value || '').trim();
+        if (currentState?.settings?.engine === 'free' && raw && !resolveSidecarFreeLang(raw)) {
+          const matches = searchSidecarFreeLangs(raw, 2);
+          if (matches.length === 1) {
+            $('opt-custom-lang').value = matches[0].zh;
+            $('opt-lang-suggest').setAttribute('data-open', 'false');
+            commitSidecarCustomLang(matches[0].zh);
+            return;
+          }
+          updateSidecarCustomLangHint(raw);
+          return;
+        }
+        $('opt-lang-suggest').setAttribute('data-open', 'false');
+        commitSidecarCustomLang(raw);
+      }
+    };
     $('opt-model').onchange = (e) => savePatch({ model: e.target.value });
     $('btn-refresh-models').onclick = async () => {
       const btn = $('btn-refresh-models');
