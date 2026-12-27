@@ -1,6 +1,6 @@
 # AGY Thinking Translator (`agy-thinking-translator`)
 
-把 Google Antigravity 中模型的**思考过程、步骤标题和会话标题**翻译成你的语言；支持 **AI 翻译**（通过 `agy` CLI 复用 Antigravity 内置模型，无需第三方 API Key）与 **机器翻译**（Google / Edge 免费通道，免登录、零配额消耗）双引擎自由切换。
+把 Google Antigravity 中模型的**思考过程、步骤标题和会话标题**翻译成你的语言；支持 **AI 翻译**（通过 `agy` CLI 复用 Antigravity 内置模型，无需第三方 API Key）、**自定义 API**（OpenAI 兼容协议，支持流式输出与本地模型）与 **机器翻译**（Google / Edge 免费通道，免登录、零配额消耗）三引擎自由切换。
 
 本项目基于 [`buaazp/antigravity-thinking-translator`](https://github.com/buaazp/antigravity-thinking-translator)（v0.5.4，MIT）重构为 Antigravity **原生 Plugin + Sidecar** 形态并持续维护：不修改客户端安装文件，客户端升级后不会失效，可在「Customizations」中直接启用、停用或卸载。
 
@@ -15,6 +15,7 @@
 - **多段翻译策略与用量统计**：默认「顺序整批」（整段思考按自然顺序合批翻译，上下文更连贯），支持切换原版「视口优先」；设置面板底部实时展示累计输入、缓存命中率与累计输出 Token（支持一键重置）。
 - **新版客户端与鉴权防护（v1.0.1）**：兼容 Antigravity `2.40.0+` 将本地页面地址从 `https://127.0.0.1` 调整为 `http://127.0.0.1` 的注入场景，并在发起翻译前预检 `agy` CLI 登录状态，避免后台子进程未登录时拉起浏览器与等待超时。
 - **双引擎翻译支持（v1.0.3）**：新增「机器翻译」（Google / Edge 三级免费通道自动回退，免登录、零配额、自动保护代码块/路径/URL、支持环境变量代理），可在设置中与「AI 翻译」随时切换。
+- **自定义 API 翻译引擎**：新增「自定义 API」（OpenAI Chat Completions 兼容协议，支持 SSE 流式输出、`/models` 拉取模型、连接测试、Token 用量统计，兼容 DeepSeek / Gemini / OpenRouter 以及 Ollama / LM Studio 等本地免 Key 模型；本地回环地址自动绕过代理）。
 
 ## 功能
 
@@ -25,17 +26,18 @@
   - **顺序整批**（默认）：整段思考的所有段落按从上到下的顺序合并为单次操作翻译，上下文更连贯且最省额度。
   - **视口优先**：优先翻译当前可见段落，响应更快，但请求次数更多。
 - **目标语言**：预设简体中文、繁體中文、日本語、한국어、Español、Français、Deutsch、Русский、Português，并可通过自定义输入框输入任意目标语言（`AI 翻译`）或按名称/代码实时查找 140+ 种支持语言（`机器翻译`，含英语、粤语、印地语、阿拉伯语等）。
-- **双引擎选择**：
+- **三引擎选择**：
   - **AI 翻译**：使用 Antigravity 内置模型，上下文连贯、术语准确（消耗账号配额）。
+  - **自定义 API**：直连 OpenAI 兼容接口（可配置 `Base URL`、`API Key`、`Model` 与可选的 `推理强度 reasoning_effort`，支持「拉取模型」和「测试连接」），不消耗 Antigravity 账号配额；推理模型将推理强度调低（如 `None` / `Minimal` / `Low`）可显著提速，不支持时会自动降级忽略；本地模型（如 Ollama / LM Studio）可将 `API Key` 留空，回环地址自动绕过代理。
   - **机器翻译**：使用 Google / Edge 免费通道，响应快、免登录、不消耗账号配额（自动保留代码块、路径、URL 等技术片段，支持 `HTTPS_PROXY`/`HTTP_PROXY` 环境变量代理）。
-- **模型选择**：使用 `AI 翻译` 时，模型列表来自 `agy models`，可分别选择模型和思考等级；切换为 `机器翻译` 时自动置灰。
+- **模型选择**：使用 `AI 翻译` 时，模型列表来自 `agy models`，可分别选择模型和思考等级；使用 `自定义 API` 时，可手动填写模型名或从 `/models` 拉取；切换为 `机器翻译` 时自动置灰。
 - **本地译文缓存**：相同内容不会重复消耗额度，可一键清空。
 - **额度消耗统计**：设置面板底部显示累计输入、缓存命中率和累计输出 Token，悬停可看明细，可随时重置。
 - **6 种主题配色**，自动适配明暗主题。
 
 ## 运行前提
 
-1. **使用「AI 翻译」需已安装并登录 `agy` CLI**（若仅使用「机器翻译」则免 `agy` CLI、免登录）：默认查找 `%LOCALAPPDATA%\agy\bin\agy.exe`、`%USERPROFILE%\.gemini\antigravity\bin` 与 `PATH`，也可用环境变量 `AG_TT_AGY_PATH` 指定路径。
+1. **使用「AI 翻译」需已安装并登录 `agy` CLI**（若仅使用「自定义 API」或「机器翻译」则免 `agy` CLI、免登录）：默认查找 `%LOCALAPPDATA%\agy\bin\agy.exe`、`%USERPROFILE%\.gemini\antigravity\bin` 与 `PATH`，也可用环境变量 `AG_TT_AGY_PATH` 指定路径。
 2. **Node.js ≥ 22.4.0**（Sidecar 运行时）。
 3. **Antigravity 开启本地 CDP 调试端口**（存在 `DevToolsActivePort`），插件通过它热注入聊天界面，详见下方指引。
 
@@ -148,7 +150,7 @@ node scripts/install-local.mjs
 
 ## 隐私与本地数据
 
-- 待翻译文本会通过 `agy` CLI 以你的账号发送给所选模型，不经过任何第三方服务。
+- 待翻译文本会按当前所选引擎发送到对应后端：「AI 翻译」通过 `agy` CLI 以你的账号发送给内置模型；「自定义 API」直接发送到你配置的 `Base URL`（`API Key` 仅保存在本地 `settings.json` 中，不会写入浏览器 `localStorage`）；「机器翻译」发送到 Google / Edge 免费通道。
 - 设置、译文缓存和消耗统计保存在本地 Sidecar 数据目录中（默认 `~/.gemini/antigravity/sidecar_data/agy-thinking-translator/translator/data/`）：
   - `settings.json`：设置
   - `translation-cache.json`：译文缓存（最多 2000 条）
@@ -183,6 +185,7 @@ node scripts/pack-release.mjs   # 生成 dist/agy-thinking-translator.{tar.gz,zi
 | `lib/tt-renderer.js` | 注入聊天窗口的界面与翻译调度 |
 | `lib/tt-backend.js` | `agy` 调用、译文缓存、消耗统计、临时会话清理 |
 | `lib/tt-core.js` | 设置、提示词、语言与配色等共享逻辑 |
+| `lib/api-translator.js` | OpenAI 兼容自定义 API 引擎（SSE 流式、`/models` 拉取、连接测试、回环绕过代理） |
 | `lib/free-translator.js` | 免登录 Google / Edge 翻译、技术 Markdown 掩码与代理回退 |
 | `lib/live-bridge.mjs` | 页面与 Sidecar 之间的本地 HTTP 桥接 |
 | `lib/cdp-injector.mjs` | 通过 CDP 将界面注入窗口 |

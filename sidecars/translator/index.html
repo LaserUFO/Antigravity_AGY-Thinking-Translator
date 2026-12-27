@@ -88,7 +88,7 @@
     .row:last-child { border-bottom: none; padding-bottom: 0; }
     .row:first-child { padding-top: 0; }
     .muted { color: var(--muted); font-size: 12px; }
-    select, input[type="text"] {
+    select, input[type="text"], input[type="password"] {
       width: 100%;
       padding: 6px 8px;
       border-radius: 7px;
@@ -97,6 +97,20 @@
       color: var(--fg);
       font-size: 12px;
     }
+    .api-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: 100%;
+    }
+    .api-field { display: flex; flex-direction: column; gap: 4px; }
+    .api-input-group { display: flex; align-items: center; gap: 6px; }
+    .api-input-group input { flex: 1; min-width: 0; }
+    .api-test-row { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+    .api-status { font-size: 11px; color: var(--muted); word-break: break-word; }
+    .api-status[data-status="ok"] { color: var(--ok); }
+    .api-status[data-status="error"] { color: var(--err); }
+    .api-status[data-status="loading"] { color: var(--accent); }
     .lang-suggest {
       display: none;
       margin-top: 4px;
@@ -265,6 +279,37 @@
           <select id="opt-model"></select>
         </div>
       </div>
+      <div id="row-api-config" class="row" style="display:none;">
+        <div class="api-section">
+          <div class="api-field">
+            <label class="muted" for="opt-api-base-url">API 地址（Base URL）</label>
+            <input id="opt-api-base-url" type="text" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="api-field">
+            <label class="muted" for="opt-api-key">API Key</label>
+            <div class="api-input-group">
+              <input id="opt-api-key" type="password" placeholder="sk-...（本地模型可留空）" autocomplete="off" spellcheck="false" />
+              <button id="btn-toggle-api-key" type="button" style="padding:5px 8px;font-size:11px;flex-shrink:0;">显示</button>
+            </div>
+          </div>
+          <div class="api-field">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <label class="muted" for="opt-api-model">模型名称</label>
+              <button id="btn-fetch-api-models" type="button" style="padding:2px 8px;font-size:11px;">↻ 拉取模型</button>
+            </div>
+            <input id="opt-api-model" type="text" placeholder="如：gpt-4o-mini / deepseek-chat" autocomplete="off" spellcheck="false" />
+            <select id="opt-api-model-select" style="display:none;"></select>
+          </div>
+          <div class="api-field">
+            <label class="muted" for="opt-api-reasoning-effort">推理强度（可选，推理模型调低可提速）</label>
+            <select id="opt-api-reasoning-effort"></select>
+          </div>
+          <div class="api-test-row">
+            <button id="btn-test-api" type="button" style="padding:5px 10px;font-size:11px;flex-shrink:0;">测试连接</button>
+            <span id="opt-api-status" class="api-status" data-status="idle"></span>
+          </div>
+        </div>
+      </div>
       <div class="row">
         <div style="flex:1;">
           <div>主题配色</div>
@@ -299,18 +344,22 @@
 
       const s = state.settings || {};
       const isFreeEngine = s.engine === 'free';
+      const isApiEngine = s.engine === 'api';
 
       $('stat-cdp').textContent = cdp.cdpPort ? `端口 ${cdp.cdpPort} (${cdp.attachedCount || 0} 活跃)` : '未开启 DevToolsActivePort';
       $('stat-agy').textContent = state.agy?.ok
         ? state.agy.agyPath
-        : (isFreeEngine ? '机器翻译免依赖' : '未检测到 agy');
+        : (isFreeEngine ? '机器翻译免依赖' : (isApiEngine ? '自定义 API 免依赖' : '未检测到 agy'));
       $('stat-bridge').textContent = state.bridgePort ? `127.0.0.1:${state.bridgePort}` : '-';
       $('stat-cache').textContent = `${state.cacheStats?.count ?? 0} / ${state.cacheStats?.maxEntries ?? 2000}`;
 
       const hint = $('hint-box');
-      if (!isFreeEngine && !state.agy?.ok) {
+      if (isApiEngine && (!s.apiBaseUrl || !s.apiModel)) {
         hint.style.display = 'block';
-        hint.textContent = state.agy?.error || '未找到 agy CLI，请先安装并完成登录，或切换为「机器翻译」。';
+        hint.textContent = '请先填写自定义 API 地址和模型名称，再使用「自定义 API」引擎翻译。';
+      } else if (!isFreeEngine && !isApiEngine && !state.agy?.ok) {
+        hint.style.display = 'block';
+        hint.textContent = state.agy?.error || '未找到 agy CLI，请先安装并完成登录，或切换为「自定义 API」/「机器翻译」。';
       } else if (cdp.state === 'no-cdp') {
         hint.style.display = 'block';
         hint.textContent = '未读取到 DevToolsActivePort，请确认 Antigravity 已启用本地调试端口后重启客户端。';
@@ -325,6 +374,7 @@
       engineSelect.innerHTML = '';
       const engines = state.translationEngines || [
         { value: 'agy', label: 'AI 翻译' },
+        { value: 'api', label: '自定义 API' },
         { value: 'free', label: '机器翻译' }
       ];
       for (const item of engines) {
@@ -336,9 +386,37 @@
       engineSelect.value = s.engine || 'agy';
       $('opt-engine-hint').textContent = isFreeEngine
         ? 'Google / Edge 免费通道，不消耗配额'
-        : '使用内置 AI 模型，消耗配额';
+        : (isApiEngine ? 'OpenAI 兼容接口，直连第三方或本地模型' : '使用内置 AI 模型，消耗配额');
       const rowModel = $('row-model');
-      if (rowModel) rowModel.style.display = isFreeEngine ? 'none' : '';
+      if (rowModel) rowModel.style.display = (isFreeEngine || isApiEngine) ? 'none' : '';
+      const rowApiConfig = $('row-api-config');
+      if (rowApiConfig) rowApiConfig.style.display = isApiEngine ? '' : 'none';
+      const apiBaseEl = $('opt-api-base-url');
+      if (apiBaseEl && document.activeElement !== apiBaseEl) apiBaseEl.value = s.apiBaseUrl || '';
+      const apiKeyEl = $('opt-api-key');
+      if (apiKeyEl && document.activeElement !== apiKeyEl) apiKeyEl.value = s.apiKey || '';
+      const apiModelEl = $('opt-api-model');
+      if (apiModelEl && document.activeElement !== apiModelEl) apiModelEl.value = s.apiModel || '';
+      const apiEffortEl = $('opt-api-reasoning-effort');
+      if (apiEffortEl) {
+        if (!apiEffortEl.options.length) {
+          const efforts = state.apiReasoningEfforts || [
+            { value: '', label: '默认（不传参数）' },
+            { value: 'none', label: 'None（关闭推理）' },
+            { value: 'minimal', label: 'Minimal（极低）' },
+            { value: 'low', label: 'Low（低）' },
+            { value: 'medium', label: 'Medium（中）' },
+            { value: 'high', label: 'High（高）' }
+          ];
+          for (const item of efforts) {
+            const opt = document.createElement('option');
+            opt.value = item.value;
+            opt.textContent = item.label;
+            apiEffortEl.appendChild(opt);
+          }
+        }
+        apiEffortEl.value = s.apiReasoningEffort || '';
+      }
 
       $('opt-enabled').checked = Boolean(s.enabled);
       $('opt-pretranslate').checked = Boolean(s.pretranslateCollapsed);
@@ -405,6 +483,128 @@
     $('opt-display-mode').onchange = (e) => savePatch({ displayMode: e.target.value });
     $('opt-translation-mode').onchange = (e) => savePatch({ translationMode: e.target.value });
     $('opt-engine').onchange = (e) => savePatch({ engine: e.target.value });
+    const setApiStatus = (text, status = 'idle') => {
+      const statusEl = $('opt-api-status');
+      if (!statusEl) return;
+      statusEl.textContent = text || '';
+      statusEl.setAttribute('data-status', status);
+    };
+    const readApiInputs = () => ({
+      apiBaseUrl: String($('opt-api-base-url').value || '').trim(),
+      apiKey: String($('opt-api-key').value || '').trim(),
+      apiModel: String($('opt-api-model').value || '').trim(),
+      apiReasoningEffort: String($('opt-api-reasoning-effort').value || '').trim()
+    });
+    for (const [id, field] of [
+      ['opt-api-base-url', 'apiBaseUrl'],
+      ['opt-api-key', 'apiKey'],
+      ['opt-api-model', 'apiModel']
+    ]) {
+      const elInput = $(id);
+      elInput.onchange = (e) => savePatch({ [field]: String(e.target.value || '').trim() });
+      elInput.onkeydown = (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          void savePatch({ [field]: String(ev.target.value || '').trim() });
+        }
+      };
+    }
+    $('btn-toggle-api-key').onclick = () => {
+      const inputEl = $('opt-api-key');
+      const show = inputEl.type === 'password';
+      inputEl.type = show ? 'text' : 'password';
+      $('btn-toggle-api-key').textContent = show ? '隐藏' : '显示';
+    };
+    $('opt-api-model-select').onchange = (e) => {
+      const chosen = String(e.target.value || '').trim();
+      if (!chosen) return;
+      $('opt-api-model').value = chosen;
+      void savePatch({ apiModel: chosen });
+    };
+    $('opt-api-reasoning-effort').onchange = (e) => savePatch({ apiReasoningEffort: String(e.target.value || '').trim() });
+    $('btn-fetch-api-models').onclick = async () => {
+      const btn = $('btn-fetch-api-models');
+      const cur = readApiInputs();
+      const s = currentState?.settings || {};
+      if (cur.apiBaseUrl !== (s.apiBaseUrl || '') || cur.apiKey !== (s.apiKey || '')) {
+        await savePatch({ apiBaseUrl: cur.apiBaseUrl, apiKey: cur.apiKey });
+      }
+      btn.disabled = true;
+      btn.textContent = '拉取中...';
+      setApiStatus('正在拉取模型列表...', 'loading');
+      try {
+        const res = await api('/api/custom-api/models', {
+          method: 'POST',
+          body: JSON.stringify({ baseUrl: cur.apiBaseUrl, apiKey: cur.apiKey })
+        });
+        if (!res?.ok) {
+          setApiStatus(res?.error || '拉取模型失败', 'error');
+          return;
+        }
+        const list = Array.isArray(res.models) ? res.models : [];
+        const sel = $('opt-api-model-select');
+        sel.innerHTML = '';
+        const ph = document.createElement('option');
+        ph.value = '';
+        ph.textContent = list.length ? `选择模型（共 ${list.length} 个）` : '未返回模型';
+        sel.appendChild(ph);
+        for (const item of list) {
+          const opt = document.createElement('option');
+          opt.value = item.id;
+          opt.textContent = item.label || item.id;
+          sel.appendChild(opt);
+        }
+        if (cur.apiModel && list.some(m => m.id === cur.apiModel)) sel.value = cur.apiModel;
+        sel.style.display = list.length ? '' : 'none';
+        setApiStatus(list.length ? `已获取 ${list.length} 个模型` : '接口返回空列表', list.length ? 'ok' : 'idle');
+      } catch (err) {
+        setApiStatus(err?.message || String(err), 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '↻ 拉取模型';
+      }
+    };
+    $('btn-test-api').onclick = async () => {
+      const btn = $('btn-test-api');
+      const cur = readApiInputs();
+      const s = currentState?.settings || {};
+      if (
+        cur.apiBaseUrl !== (s.apiBaseUrl || '') ||
+        cur.apiKey !== (s.apiKey || '') ||
+        cur.apiModel !== (s.apiModel || '') ||
+        cur.apiReasoningEffort !== (s.apiReasoningEffort || '')
+      ) {
+        await savePatch(cur);
+      }
+      btn.disabled = true;
+      setApiStatus('正在测试连接...', 'loading');
+      try {
+        const res = await api('/api/custom-api/test', {
+          method: 'POST',
+          body: JSON.stringify({
+            baseUrl: cur.apiBaseUrl,
+            apiKey: cur.apiKey,
+            model: cur.apiModel,
+            reasoningEffort: cur.apiReasoningEffort
+          })
+        });
+        if (res?.ok) {
+          setApiStatus(
+            res.ignoredReasoningEffort
+              ? `连接成功 · ${res.latencyMs}ms（模型不支持该推理强度，已忽略）`
+              : `连接成功 · ${res.latencyMs}ms`,
+            'ok'
+          );
+          await refresh();
+        } else {
+          setApiStatus(res?.error || '连接测试失败', 'error');
+        }
+      } catch (err) {
+        setApiStatus(err?.message || String(err), 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    };
     $('opt-lang').onchange = (e) => {
       $('opt-custom-lang').style.display = e.target.value === '__custom__' ? 'block' : 'none';
       savePatch({ targetLang: e.target.value });
